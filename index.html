@@ -26,6 +26,8 @@ window.RANKING_CONFIG = {
   ],
   // Removidos do ranking e do site (por nome; ignora acento, maiúsculas e espaços duplos).
   EXCLUIR_NOMES: ['JORGE LUIZ DA SILVA JUNIOR', 'GEOVANA BARBOSA DA SILVA', 'PABLO MACHADO DO NASCIMENTO', 'LUANA VITORIA BUENO DE AZEVEDO'],
+  // Contam nos totais, mas ficam sempre em último e fora do pódio (top 1, 2 e 3).
+  FIXAR_ULTIMO: ['SAYMON LEAO'],
   INTERVALO_SEG: 20,      // busca a cada 20 segundos
   PERIODO_PADRAO: 'mes',  // período ao abrir: 'dia' | 'semana' | 'mes'
 };
@@ -662,14 +664,15 @@ function normalize(json){
 const metaInd = s => (s && s.meta != null) ? s.meta : (data?.metas?.individual != null ? n(data.metas.individual) : (C.metas.ind[periodo] || 0));
 const metaTime = () => data?.metas?.time != null ? n(data.metas.time) : (C.metas.time[periodo] || 0);
 function cmp(a,b){ for (const k of RANK_ORDER) if (b[k] !== a[k]) return b[k] - a[k]; return 0; }
+const isFixo = s => { const w = _nk(s.nomeCompleto || s.nome).split(' '); return (D.FIXAR_ULTIMO || []).some(x => _nk(x).split(' ').every(t => w.includes(t))); };
 function rank(sdrs){
-  const list = sdrs.map(s=>({...s})).sort((a,b) => cmp(a,b) || a.nome.localeCompare(b.nome,'pt-BR'));
+  const list = sdrs.map(s=>({...s, fixo: isFixo(s)})).sort((a,b) => (a.fixo - b.fixo) || cmp(a,b) || a.nome.localeCompare(b.nome,'pt-BR'));
   list.forEach((s,i) => {
     const prev = list[i-1];
-    const tie = prev && cmp(prev,s) === 0;
+    const tie = prev && !s.fixo && cmp(prev,s) === 0;
     s.pos = tie ? prev.pos : i+1;
     if (tie) s.empate = prev.empate = true;
-    else if (prev){ const k = RANK_ORDER.find(k => prev[k] !== s[k]); if (k !== RANK_ORDER[0]) s.decidiu = k; }
+    else if (prev && !s.fixo){ const k = RANK_ORDER.find(k => prev[k] !== s[k]); if (k !== RANK_ORDER[0]) s.decidiu = k; }
   });
   return list;
 }
@@ -932,7 +935,7 @@ function render(){
   const oldPod = [...$('podium').querySelectorAll('.pod')].map(p=>p.dataset.id);
   if (!list.length) $('podium').innerHTML = '<div class="card" style="grid-column:1/-1;padding:40px;text-align:center;color:var(--muted)">Nenhum SDR retornado pela API.</div>';
   else $('podium').innerHTML = [1,0,2].map((i, slot) => {
-    const s = list[i]; if (!s) return '<div class="card pod" style="opacity:.3"></div>';
+    const s = list.filter(x => !x.fixo)[i]; if (!s) return '<div class="card pod" style="opacity:.3"></div>';
     const mi = metaInd(s);
     const changed = oldPod.length && oldPod[slot] !== s.id;
     const gp = mi ? Math.min(100, s.realizadas/mi*100) : 0;
@@ -980,7 +983,7 @@ function render(){
       const tag = s.decidiu ? ` <span class="tb" title="Desempate: separado de quem está acima pelo critério ${M[s.decidiu].short}">⚖ ${AB[s.decidiu]}</span>`
                 : s.empate ? ` <span class="tb" title="Empatado em todos os critérios">empate</span>` : '';
       const gp = mi ? Math.min(100, s.realizadas/mi*100) : 0;
-      const cls = [s.pos<=3?'top'+s.pos:'', p && p.pos>s.pos?'rise':'', p && p.pos<s.pos?'fall':''].join(' ');
+      const cls = [s.pos<=3&&!s.fixo?'top'+s.pos:'', p && p.pos>s.pos?'rise':'', p && p.pos<s.pos?'fall':''].join(' ');
       return `<tr class="${cls}" data-id="${esc(s.id)}">
         <td class="l"><div class="pos"><span class="n">${s.pos}</span>${mv}</div></td>
         <td class="l"><div class="who">${avatar(s)}<span title="${esc(s.nomeCompleto)}">${esc(s.nome)}</span>${gp>=100?'<span class="star" title="Bateu a meta">⭐</span>':''}${tag}</div></td>
