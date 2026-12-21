@@ -997,8 +997,9 @@ function normalize(json){
   applyNames(Object.values(people));
   rows.forEach(r => { r.nome = people[r.id].nome; r.nomeCompleto = people[r.id].nomeCompleto; });
   const DES = new Set((D.DESLIGADOS || []).map(x => keyNome(x)));
-  const vivos = rows.filter(r => !DES.has(keyNome(r.id)) && !DES.has(keyNome(r.nomeRaw)) && !DES.has(keyNome(r.nomeCompleto)));
-  return { atualizadoEm: json.ultimaAtualizacao || json.atualizadoEm || json.geradoEm || new Date().toISOString(), metas: json.metas || null, rows: vivos };
+  const isDes = r => DES.has(keyNome(r.id)) || DES.has(keyNome(r.nomeRaw)) || DES.has(keyNome(r.nomeCompleto));
+  const vivos = rows.filter(r => !isDes(r)), fora = rows.filter(isDes);   // fora: não aparecem, mas as reuniões contam nos totais (igual ao site)
+  return { atualizadoEm: json.ultimaAtualizacao || json.atualizadoEm || json.geradoEm || new Date().toISOString(), metas: json.metas || null, rows: vivos, fora };
 }
 const hidden = id => C.ocultos.includes(String(id));
 function soOk(r, team, setor){
@@ -1009,6 +1010,13 @@ function soOk(r, team, setor){
 function scopeRows(team = F.equipe, setor = F.setor){
   return raw.rows.filter(r => !hidden(r.id) && (!setor || r.setor === setor) && (!team || r.team === team) && soOk(r, team, setor));
 }
+/* Linhas para os TOTAIS (cards, funil, meta, comparativo): inclui quem não aparece no ranking — desligados e "só na equipe" — igual ao site */
+function totRows(team = F.equipe, setor = F.setor){
+  const sem = r => (!setor || r.setor === setor) && (!team || r.team === team);
+  // desligados e "só na equipe" (Saymon) contam sempre nos totais, mesmo estando na lista de ocultos
+  return [...raw.rows.filter(r => sem(r) && (!hidden(r.id) || C.soEquipe[r.id])), ...(raw.fora || []).filter(sem)];
+}
+const totOf = (team, setor) => sumOf(totRows(team, setor));
 function aggregate(rows){
   const by = new Map();
   rows.forEach(r => {
@@ -1360,7 +1368,7 @@ function scrEquipe(team, list, T){
     </div>`;
 }
 function scrComparativo(teams){
-  const data = teams.map(t => { const L = rank(aggregate(scopeRows(t.id))); return {t, L, T:sumOf(L), meta:metaTeam(t.id)}; });
+  const data = teams.map(t => { const L = rank(aggregate(scopeRows(t.id))); return {t, L, T:totOf(t.id), meta:metaTeam(t.id)}; });
   const rowsDef = [['ligacoes','Ligações'],['conexoes','Conexões'],['agendadas','Agendadas'],['realizadas','Realizadas'],['noShows','No-shows'],['contratos','Contratos'],
     ['_comp','Comparecimento', d=>pctN(d.T.realizadas, d.T.realizadas+d.T.noShows)], ['_fech','Fechamento', d=>pctN(d.T.contratos, d.T.realizadas)]];
   const val = (d,r) => r[2] ? r[2](d) : d.T[r[0]];
@@ -1385,9 +1393,9 @@ function scrComparativo(teams){
 /* Monta a lista de telas e desenha todas */
 function buildAndRender(){
   syncTeams();
-  raw.rows.forEach(r => r.team = teamOf(r));
+  raw.rows.forEach(r => r.team = teamOf(r)); (raw.fora || []).forEach(r => r.team = teamOf(r));
   const list = rank(aggregate(scopeRows()));
-  const T = sumOf(list);
+  const T = totOf();
   const prevById = prevList ? Object.fromEntries(prevList.map(s=>[s.id,s])) : {};
   const snapKey = `vl-snap-${F.periodo}-${F.equipe}-${F.setor}`, stamp = new Date().toDateString();
   let snap = store.get(snapKey);
@@ -1407,7 +1415,7 @@ function buildAndRender(){
     if (tel.metricas.on) sc.push({id:'eq-geral', label:'Métricas geral', title:`Métricas <span class="sc">· ${esc(scope)}</span>`, dur:tel.metricas.seg, html:()=>scrEquipe(null, list, T)});
     if (tel.equipes.on) teams.forEach(t => {
       const L = rank(aggregate(scopeRows(t.id)));
-      sc.push({id:'eq-'+t.id, label:t.nome, title:`Métricas <span class="sc" style="color:${t.cor}">· ${esc(t.nome)}</span>`, dur:tel.equipes.seg, html:()=>scrEquipe(t, L, sumOf(L))});
+      sc.push({id:'eq-'+t.id, label:t.nome, title:`Métricas <span class="sc" style="color:${t.cor}">· ${esc(t.nome)}</span>`, dur:tel.equipes.seg, html:()=>scrEquipe(t, L, totOf(t.id))});
     });
     if (tel.comparativo.on && teams.length > 1) sc.push({id:'comp', label:'Comparativo', title:`Comparativo <span class="sc">· Equipes</span>`, dur:tel.comparativo.seg, html:()=>scrComparativo(teams)});
   }
